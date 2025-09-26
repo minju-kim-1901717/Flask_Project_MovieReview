@@ -1,0 +1,15 @@
+# .gitignore
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.db-*
+*.db-shm
+*.db-wal
+*.sqlite
+.env
+.DS_Store
+db.yaml
+Movie review.mov

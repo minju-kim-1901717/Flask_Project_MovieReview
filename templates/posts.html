@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Blog Posts</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+
+<body>
+  <h1>🎞️ Movie Review 🍿</h1>
+
+  <!-- 평균 별점 -->
+  <div id="avgWrap" style="max-width:860px;margin:8px auto 12px;text-align:center;color:var(--muted);font-weight:700;">
+    ⭐️ <span id="avgRating">-</span>
+  </div>
+
+  <!-- 글쓰기 폼 토글 -->
+  <button id="toggleButton">✍️ New</button>
+
+  <!-- 글쓰기 폼 -->
+  <div id="formWrap" style="display:none;">
+    <form id="postForm">
+      <input type="hidden" id="postId" />
+
+      제목
+      <input type="text" id="title" />
+
+      내용
+      <textarea id="contentText"></textarea>
+
+      <!-- 별점 -->
+      <div class="rating-row" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <span style="color:var(--muted);font-weight:700;">별점:</span>
+        <input id="ratingRange" type="range" min="1" max="5" step="1" value="3" />
+        <output id="ratingValue" for="ratingRange" style="min-width:2ch;text-align:center;font-weight:700;">3</output>
+        <span id="ratingStars" style="font-size:14px;"></span>
+      </div>
+
+      <!-- 생성/수정 버튼 -->
+      <input type="submit" value="Create Post" id="createButton" />
+      <input type="button" value="Update Post" id="updateButton" style="display:none;" />
+    </form>
+  </div>
+
+  <hr />
+  <h2>All Posts</h2>
+  <ul id="postsList"></ul>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // ===== DOM =====
+      const formWrap = document.getElementById('formWrap');
+      const toggleButton = document.getElementById('toggleButton');
+      const postForm = document.getElementById('postForm');
+      const titleEl = document.getElementById('title');
+      const contentEl = document.getElementById('contentText');
+      const createBtn = document.getElementById('createButton');
+      const updateBtn = document.getElementById('updateButton');
+      const avgEl = document.getElementById('avgRating');
+      const postsList = document.getElementById('postsList');
+
+      // 별점
+      const ratingRange = document.getElementById('ratingRange');
+      const ratingValue = document.getElementById('ratingValue');
+      const ratingStars = document.getElementById('ratingStars');
+
+      // 상태
+      let currentEditingId = null;
+      let lastData = [];
+
+      // ===== 유틸 =====
+      const escapeHTML = (s) => String(s)
+        .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+        .replace(/>/g,'&gt;').replace(/"/g,'&quot;')
+        .replace(/'/g,'&#39;');
+
+      const stars = (n) =>
+        `<span style="color:#F59E0B;font-weight:800;letter-spacing:.8px">${'★'.repeat(n)}</span>` +
+        `<span style="color:#D1D5DB">${'☆'.repeat(5-n)}</span>`;
+
+      const getSelectedRating = () => parseInt(ratingRange.value, 10) || 3;
+      const setSelectedRating = (v) => {
+        const n = parseInt(v, 10) || 3;
+        ratingRange.value = n;
+        ratingValue.value = n;
+        ratingStars.innerHTML = stars(n);
+      };
+
+      // 폼 열고 닫기
+      const openForm  = () => { formWrap.style.display = 'block'; };
+      const closeForm = () => { formWrap.style.display = 'none'; toggleButton.textContent = '✍️ New'; };
+
+      // 모드 전환
+      function enterCreateMode() {
+        currentEditingId = null;
+        createBtn.style.display = 'inline-block';
+        updateBtn.style.display = 'none';
+        toggleButton.textContent = '✍️ New';
+      }
+
+      function enterEditMode() {
+        createBtn.style.display = 'none';
+        updateBtn.style.display = 'inline-block';
+        toggleButton.textContent = '🔄 Update';
+      }
+
+      // 폼 초기화
+      function resetForm() {
+        titleEl.value = '';
+        contentEl.value = '';
+        setSelectedRating(3);
+        enterCreateMode();
+      }
+
+      // 별점 미리보기
+      document.addEventListener('input', (e) => {
+        if (e.target === ratingRange) {
+          ratingValue.value = e.target.value;
+          ratingStars.innerHTML = stars(parseInt(e.target.value,10));
+        }
+      });
+
+      // ===== 렌더링 =====
+      function renderList(data) {
+        lastData = data.slice();
+        postsList.innerHTML = '';
+
+        if (data.length === 0) {
+          postsList.innerHTML = '<li><span>아직 등록된 리뷰가 없습니다.</span></li>';
+          avgEl.textContent = '-';
+          return;
+        }
+
+        const sum = data.reduce((acc, p) => acc + (parseInt(p.rating || 0, 10)), 0);
+        avgEl.textContent = (sum / data.length).toFixed(1) + ' / 5';
+
+        data.forEach((p) => {
+          const li = document.createElement('li');
+          const title = escapeHTML(p.title);
+          const content = escapeHTML(p.content);
+          const rating = parseInt(p.rating || 0, 10);
+
+          const textWrap = document.createElement('div');
+          textWrap.style.flex = '1';
+          textWrap.style.display = 'grid';
+          textWrap.style.gap = '6px';
+          textWrap.innerHTML = `
+            <div style="font-weight:800;font-size:16px;">${title}</div>
+            <div style="font-size:14px;">${stars(rating)}</div>
+            <div style="color:#2a2f3a;font-size:14px;white-space:pre-line;">${content}</div>
+          `;
+
+          const actions = document.createElement('div');
+          actions.className = 'actions';
+
+          const editBtn = document.createElement('button');
+          editBtn.textContent = 'Edit';
+          editBtn.className = 'edit-btn';
+          editBtn.onclick = () => loadPostForEditing(p.id);
+
+          const delBtn = document.createElement('button');
+          delBtn.textContent = 'Delete';
+          delBtn.className = 'delete-btn';
+          delBtn.onclick = onDelete(p.id);
+
+          actions.appendChild(editBtn);
+          actions.appendChild(delBtn);
+          li.appendChild(textWrap);
+          li.appendChild(actions);
+          postsList.appendChild(li);
+        });
+      }
+
+      function upsertPostLocally(post) {
+        const idx = lastData.findIndex(x => String(x.id) === String(post.id));
+        if (idx === -1) lastData.unshift(post);
+        else lastData[idx] = post;
+        renderList(lastData);
+      }
+
+      function deletePostLocally(id) {
+        renderList(lastData.filter(x => String(x.id) !== String(id)));
+      }
+
+      // ===== API =====
+      async function loadPosts({ bust = false } = {}) {
+        try {
+          const res = await axios.get('/posts/', { params: bust ? { _t: Date.now() } : {} });
+          renderList(res.data || []);
+        } catch (e) {
+          console.error(e);
+          const msg = e?.response?.data?.message || e?.response?.data?.error || '불러오기 실패';
+          postsList.innerHTML = `<li><span>${msg}</span></li>`;
+          avgEl.textContent = '-';
+        }
+      }
+
+      const createNewPost = (title, content, rating) =>
+        axios.post('/posts/', { title, content, rating });
+
+      const updatePost = (id, title, content, rating) =>
+        axios.put('/posts/' + id, { title, content, rating });
+
+      const deletePost = (id) =>
+        axios.delete('/posts/' + id);
+
+      async function syncOnce() {
+        await loadPosts({ bust: true });
+      }
+
+      // ===== 이벤트 =====
+      // 새 글 작성
+      postForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (currentEditingId) return; // 편집 중엔 무시
+
+        const title = titleEl.value.trim();
+        const content = contentEl.value.trim();
+        const rating = getSelectedRating();
+        if (!title || !content) return;
+
+        try {
+          const res = await createNewPost(title, content, rating);
+          const newId = res?.data?.id ?? Date.now();
+          upsertPostLocally({ id: newId, title, content, rating });
+          await syncOnce();
+          resetForm();
+          closeForm();
+        } catch (err) {
+          console.error(err);
+        }
+      });
+
+      // 글 수정
+      updateBtn.addEventListener('click', submitUpdateForm);
+      async function submitUpdateForm() {
+        const title = titleEl.value.trim();
+        const content = contentEl.value.trim();
+        const rating = getSelectedRating();
+        if (!title || !content || currentEditingId === null) return;
+
+        try {
+          await updatePost(currentEditingId, title, content, rating);
+          upsertPostLocally({ id: currentEditingId, title, content, rating });
+          await syncOnce();
+          resetForm();
+          closeForm();
+        } catch (err) {
+          console.error(err);
+        }
+      }
+
+      function onDelete(id) {
+        return async () => {
+          try {
+            await deletePost(id);
+            deletePostLocally(id);
+            await syncOnce();
+          } catch (e) {
+            console.error(e);
+          }
+        };
+      }
+
+      // 수정 모드 로드
+      async function loadPostForEditing(id) {
+        try {
+          const res = await axios.get('/posts/' + id, { params: { _t: Date.now() } });
+          const p = res.data;
+          currentEditingId = p.id;
+          titleEl.value = p.title;
+          contentEl.value = p.content;
+          setSelectedRating(parseInt(p.rating || 3, 10));
+
+          openForm();
+          enterEditMode();
+        } catch (e) {
+          console.error(e);
+        }
+      }
+
+      // 폼 토글 버튼
+      toggleButton.onclick = () => {
+        if (formWrap.style.display === 'none') {
+          openForm();
+          resetForm();
+        } else {
+          closeForm();
+          resetForm();
+        }
+      };
+
+      // 초기화
+      setSelectedRating(3);
+      enterCreateMode();
+      loadPosts();
+
+      // 필요시 전역 함수
+      window.submitUpdateForm = submitUpdateForm;
+    });
+  </script>
+</body>
+</html>
